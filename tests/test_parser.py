@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from parse_pdf import ROW, extract_metadata
+from parse_pdf import ROW, _parse_ca_summary_row, extract_metadata
 
 
 def test_row_with_mark():
@@ -140,6 +140,65 @@ def test_metadata_format_d_weightage_inferred():
     assert meta["max_mark"] == 20.0
     assert meta["weightage"] == "20%"
     assert meta["exam_type"] == "Midterm"
+
+
+def test_metadata_ca_summary_report():
+    header = (
+        "Sri Lanka Institute of Information Technology\n"
+        "Artificial Intelligence and Machine Learning - IT2011\n"
+        "CA Marks Detail Report - 2026\n"
+        "Registration NO Student Name CA Total(%) Assignment Lab Submissions Midterm\n"
+    )
+    meta = extract_metadata(header, Path("IT2011_CA_Summary.pdf"))
+    assert meta["subject_code"] == "IT2011"
+    assert meta["subject_title"] == "Artificial Intelligence and Machine Learning"
+    assert meta["exam_type"] == "CA Summary"
+    assert meta["year"] == "2026"
+    assert meta["max_mark"] == 100
+    assert meta["weightage"] == "100%"
+    assert meta["is_ca_summary"] is True
+
+
+def test_ca_summary_row_reads_mark_from_total_column():
+    words = [
+        {"text": "IT23172432", "x0": 41, "x1": 100},
+        {"text": "Student", "x0": 125},
+        {"text": "One", "x0": 165},
+        {"text": "50.73", "x0": 333},
+        {"text": "70.95", "x0": 416},
+    ]
+    row = _parse_ca_summary_row(words, 330, 1)
+    assert row is not None
+    assert row["reg"] == "IT 23 1724 32"
+    assert row["batch"] == "2023"
+    assert row["degree"] == "IT"
+    assert row["name"] == "Student One"
+    assert row["mark"] == 50.73
+
+
+def test_ca_summary_row_keeps_blank_total_absent():
+    words = [
+        {"text": "IT23779266", "x0": 41, "x1": 100},
+        {"text": "Student", "x0": 125},
+        {"text": "Two", "x0": 165},
+        {"text": ".00", "x0": 423},
+        {"text": "7.50", "x0": 485},
+    ]
+    row = _parse_ca_summary_row(words, 330, 1)
+    assert row is not None
+    assert row["mark"] is None
+
+
+def test_ca_summary_row_keeps_zero_total_as_a_score():
+    words = [
+        {"text": "IT23172432", "x0": 41, "x1": 100},
+        {"text": "Student", "x0": 125},
+        {"text": "Zero", "x0": 165},
+        {"text": ".00", "x0": 333},
+    ]
+    row = _parse_ca_summary_row(words, 330, 1)
+    assert row is not None
+    assert row["mark"] == 0
 
 
 def test_format_d_mark_normalized_to_100():

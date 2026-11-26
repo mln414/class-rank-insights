@@ -1,10 +1,12 @@
 # Class Rank Insights
 
-Turn any **SLIIT exam results PDF** into a searchable, filterable analytics dashboard that shows
+Turn **SLIIT exam results and CA summary PDFs** into a searchable, filterable analytics dashboard that shows
 **how you compare with the batch** and **what to do next**.
 
-Works with any subject (IT, SE, CS, BM, …) and any assessment type (Midterm, Final, etc.).
-The subject code, title, exam type, and weightage are **auto-detected** from the PDF header.
+Works with any subject (IT, SE, CS, BM, …) and assessment type (Midterm, Final, CA Summary, etc.).
+The subject code, title, exam type, year, and weightage are **auto-detected** from the PDF header.
+CA Marks Detail Reports are supported, including reports with compact registration numbers and
+multiple assessment columns; ranks use the report's **CA Total (%)** column.
 
 ## Features
 - Auto-detects **subject code, title, exam type, year, and weightage** from the PDF
@@ -21,7 +23,7 @@ The subject code, title, exam type, and weightage are **auto-detected** from the
 
 ### Option 1: In the Browser (Easiest – no Python required)
 1. Open `web/index.html` in Chrome/Edge (or run `cd web; python -m http.server 8000` and visit `http://localhost:8000`).
-2. **Drag & drop** your exam results PDF directly onto the page.
+2. **Drag & drop** your exam results or CA summary PDF directly onto the page.
 3. The dashboard and analytics will generate instantly in your browser (100% private, client-side).
 
 ### Option 2: Python CLI (Pre-generate data)
@@ -43,7 +45,9 @@ cd web; python -m http.server 8000                 # then open http://localhost:
 
 ## Supported PDF format
 
-The parser handles the standard SLIIT marks sheet format:
+The parser handles standard SLIIT marks sheets and CA Marks Detail Reports.
+
+Standard marks sheet:
 
 ```
 Sri Lanka Institute of Information Technology
@@ -57,6 +61,10 @@ Sri Lanka Institute of Information Technology
 ```
 
 Registration prefixes can be any degree code: `IT`, `SE`, `CS`, `BM`, etc.
+
+CA detail reports with columns such as `Registration NO`, `Student Name`, `CA Total(%)`,
+`Assignment`, `Lab`, `Submissions`, and `Midterm` are also supported. Their compact registration
+numbers (for example `IT23172432`) are normalized to the same searchable format used by the dashboard.
 
 ## ⚠️ Privacy – please read before pushing to GitHub
 
@@ -95,7 +103,7 @@ pip install pytest && pytest
 
 ```
 parse_pdf.py     PDF → web/data.js (+ data/marks.json)
-                 Supports any subject; auto-detects metadata from PDF header
+                 Supports marks sheets and CA summary reports; auto-detects metadata from PDF header
 web/index.html   Dashboard (no build step, no external dependencies)
 tests/           Parser unit tests (regex, metadata extraction, edge cases)
 data/            Output directory – excluded from git (personal data)

@@ -160,8 +160,8 @@ tbody tr.mine td { background: color-mix(in srgb, var(--good) 18%, transparent);
   <section class="card" id="uploadSection">
     <div class="upload-hero" id="dropZone">
       <span class="upload-icon">📄</span>
-      <h3 id="uploadTitle">Upload your Exam Results PDF</h3>
-      <p id="uploadDesc">Drag and drop any SLIIT marks PDF here (e.g. Midterm or Final results), or click to choose from your computer.</p>
+      <h3 id="uploadTitle">Upload an Exam Results or CA Summary PDF</h3>
+      <p id="uploadDesc">Drag and drop a SLIIT marks sheet or CA detail report here, or click to choose a PDF from your computer.</p>
       <button type="button" id="btnPickFile" style="pointer-events:none;">Choose PDF File</button>
       <input type="file" id="pdfFileInput" accept=".pdf" style="display:none">
 
@@ -279,6 +279,7 @@ const GRADES = [
 
 function isMidtermAssessment(meta) {
   if (!meta) return false;
+  if (meta.is_ca_summary) return true;
   if (meta.is_final) return false;
   const exam = (meta.exam_type || "").toLowerCase();
   const weight = (meta.weightage || "").trim();
@@ -324,7 +325,8 @@ function extractMetadata(firstPageLines, fileName = "") {
     exam_type: "Assessment",
     year: "",
     max_mark: 100.0,
-    weightage: ""
+    weightage: "",
+    is_ca_summary: false
   };
 
   const subjP1 = /^(.+?)\s*-\s*([A-Z]{2,4}\s*\d{4})\s*$/i;
@@ -335,6 +337,10 @@ function extractMetadata(firstPageLines, fileName = "") {
   for (let i = 0; i < Math.min(25, firstPageLines.length); i++) {
     const line = firstPageLines[i].trim();
     if (!line) continue;
+
+    if (/\bCA\s+Total(?:\s*\(\s*%\s*\)|\s*%)?/i.test(line)) {
+      meta.is_ca_summary = true;
+    }
 
     if (/final\s*grades/i.test(line)) {
       meta.is_final = true;
@@ -358,6 +364,9 @@ function extractMetadata(firstPageLines, fileName = "") {
     const me = examYearP.exec(line);
     if (me && !meta.year) {
       meta.exam_type = me[1].trim();
+      if (/^CA Marks Detail Report$/i.test(meta.exam_type)) {
+        meta.exam_type = "CA Summary";
+      }
       meta.year = me[2].trim();
       continue;
     }
@@ -367,6 +376,12 @@ function extractMetadata(firstPageLines, fileName = "") {
       if (!isNaN(parsedMax)) meta.max_mark = parsedMax;
       if (mw[2]) meta.weightage = mw[2].trim();
     }
+  }
+
+  if (meta.is_ca_summary) {
+    meta.exam_type = "CA Summary";
+    meta.max_mark = 100;
+    meta.weightage = "100%";
   }
 
   // If max_mark < 100 and no explicit weightage, infer it
@@ -399,7 +414,9 @@ async function parsePdfFile(file, isAnonymize = false, onProgress = null) {
   const numPages = pdf.numPages;
 
   let allLines = [];
+  let allLineEntries = [];
   let firstPageLines = [];
+  let firstPageLineEntries = [];
 
   for (let pageNum = 1; pageNum <= numPages; pageNum++) {
     if (onProgress) onProgress(pageNum, numPages);
@@ -416,31 +433,94 @@ async function parsePdfFile(file, isAnonymize = false, onProgress = null) {
     });
 
     const lines = [];
+    const lineEntries = [];
     let curLine = [];
     let curY = null;
+
+    const flushLine = () => {
+      if (!curLine.length) return;
+      const lineItems = curLine.map(item => ({
+        text: item.str,
+        x: item.transform[4]
+      }));
+      const lineText = lineItems.map(item => item.text).join(" ").replace(/\s+/g, " ").trim();
+      lines.push(lineText);
+      lineEntries.push({ text: lineText, items: lineItems });
+      curLine = [];
+    };
 
     for (const item of items) {
       const str = item.str;
       if (!str.trim() && curLine.length === 0) continue;
       const y = item.transform[5];
       if (curY === null || Math.abs(curY - y) <= 4.0) {
-        curLine.push(str);
+        curLine.push(item);
         if (curY === null) curY = y;
       } else {
-        if (curLine.length) lines.push(curLine.join(" ").replace(/\s+/g, " ").trim());
-        curLine = [str];
+        flushLine();
+        curLine = [item];
         curY = y;
       }
     }
-    if (curLine.length) {
-      lines.push(curLine.join(" ").replace(/\s+/g, " ").trim());
-    }
+    flushLine();
 
-    if (pageNum === 1) firstPageLines = lines;
+    if (pageNum === 1) {
+      firstPageLines = lines;
+      firstPageLineEntries = lineEntries;
+    }
     allLines.push(...lines);
+    allLineEntries.push(...lineEntries);
   }
 
   const metadata = extractMetadata(firstPageLines, file.name);
+
+  if (metadata.is_ca_summary) {
+    const compactReg = /^([A-Z]{2,4})(\d{2})(\d{4})(\d{2})$/i;
+    const numericValue = /^(?:\d+(?:\.\d*)?|\.\d+|-)$/;
+    const headerLine = firstPageLineEntries.find(line => /\bCA\s+Total(?:\s*\(\s*%\s*\)|\s*%)?/i.test(line.text));
+    const totalHeader = headerLine?.items.find(item => /\bTotal\b/i.test(item.text.trim()));
+    const caHeader = headerLine?.items.find(item => item.text.trim().toUpperCase() === "CA");
+    const totalColumnX = totalHeader ? totalHeader.x : (caHeader ? caHeader.x + 16 : null);
+
+    if (totalColumnX == null) {
+      throw new Error("Could not locate the CA Total column in this CA summary PDF.");
+    }
+
+    const records = [];
+    for (const line of allLineEntries) {
+      const identityItem = line.items.find(item => compactReg.test(item.text.trim()));
+      if (!identityItem) continue;
+
+      const identity = compactReg.exec(identityItem.text.trim());
+      const reg = `${identity[1].toUpperCase()} ${identity[2]} ${identity[3]} ${identity[4]}`;
+      const totalItem = line.items
+        .filter(item => Math.abs(item.x - totalColumnX) <= 40 && numericValue.test(item.text.trim()))
+        .sort((a, b) => Math.abs(a.x - totalColumnX) - Math.abs(b.x - totalColumnX))[0];
+      const value = totalItem?.text.trim();
+      const mark = value && value !== "-" ? Number(value) : null;
+      const identityIndex = line.items.indexOf(identityItem);
+      const name = line.items
+        .filter((item, index) => index !== identityIndex && item.x > identityItem.x && item.x < totalColumnX - 20)
+        .sort((a, b) => a.x - b.x)
+        .map(item => item.text.trim())
+        .filter(Boolean)
+        .join(" ");
+      const parts = reg.split(/\s+/);
+
+      records.push({
+        no: records.length + 1,
+        reg: isAnonymize ? reg.slice(0, 6) + " ** **" : reg,
+        batch: `20${parts[1]}`,
+        degree: parts[0],
+        name: isAnonymize && name ? `Student ${records.length + 1}` : name,
+        mark: Number.isFinite(mark) ? mark : null,
+        score: null,
+        grade: null,
+        status: null
+      });
+    }
+    return { metadata, records };
+  }
 
   // Multi-format row regexes:
   // Format B (No name column: No, Reg, Mark, Grade, Status): e.g. "1 IT 23 1724 32 66.6 C Pass"
